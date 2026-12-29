@@ -1,4 +1,4 @@
-"""Funções de dados e probabilidades do MegaPredict 4.0.
+"""Funções de dados e probabilidades do MegaPredict 5.0.
 Não dependem da interface Streamlit; podem ser importadas em um notebook.
 """
 from collections import Counter
@@ -273,3 +273,136 @@ def simular_comparativo(jogos,n,semente=42):
                 "empírica (%)":100*contagens[nome][r]/n,
                 "teórica (%)":100*prob_acertos(r,len(j))} for r in range(7)])
             for nome,j in selecoes.items()}
+
+
+# Candidatos fixados antes da avaliação. O parâmetro é a ponderação da
+# frequência da Virada, e o modo define a frequência do histórico geral.
+HIBRIDOS = {
+    "Uniforme": (None, 0.0),
+    "Geral (100%)": ("frequencia", 0.0),
+    "Híbrido 90/10": ("frequencia", 0.10),
+    "Híbrido 75/25": ("frequencia", 0.25),
+    "Híbrido 50/50": ("frequencia", 0.50),
+    "Virada (100%)": ("frequencia", 1.0),
+    "Recência geral 75/25": ("recencia", 0.25),
+}
+EDICAO_VIRADA = {concurso: ano for ano, concurso in VIRADA.items()}
+
+def iniciar_hibrido():
+    return {"geral": iniciar(), "virada": np.zeros(60), "n_virada": 0}
+
+def atualizar_hibrido(s, j, especial):
+    j = validar_jogo(j)
+    atualizar(s["geral"], j)
+    if especial:
+        s["virada"][np.array(j) - 1] += 1
+        s["n_virada"] += 1
+
+def estado_hibrido(dados):
+    s = iniciar_hibrido()
+    for r in dados.itertuples(index=False):
+        atualizar_hibrido(s, tuple(getattr(r,c) for c in COLS), r.virada)
+    return s
+
+def pesos_hibridos(s, modelo):
+    tipo, alpha = HIBRIDOS[modelo]
+    if tipo is None:
+        return np.ones(60)
+    g = s["geral"]
+    # Suavização uniforme pré-fixada: 100 concursos gerais, 20 Viradas.
+    # Essas pseudo-observações reduzem oscilações e evitam pesos nulos.
+    if tipo == "recencia":
+        decaimento = 0.5 ** (1 / 200)
+        massa = (1 - decaimento ** g["n"]) / (1 - decaimento)
+        pg = (g["ema200"] + 20 * 0.1) / (massa + 20)
+    else:
+        pg = (g["cont"] + 100 * 0.1) / (g["n"] + 100)
+    pv = (s["virada"] + 20 * 0.1) / (s["n_virada"] + 20)
+    w = (1-alpha) * pg + alpha * pv
+    return w / w.mean()
+
+def marginais(w):
+    """P(dezena pertence ao sorteio de seis) sob a distribuição normalizada."""
+    z = normalizador(w,6)
+    return np.array([w[i] * normalizador(np.delete(w,i),5) / z for i in range(60)])
+
+def ranking_hibrido(s, modelo):
+    w = pesos_hibridos(s, modelo)
+    g = s["geral"]
+    nv = s["n_virada"]
+    freq_g = 100*g["cont"]/g["n"] if g["n"] else np.full(60,np.nan)
+    freq_v = 100*s["virada"]/nv if nv else np.full(60,np.nan)
+    f = pd.DataFrame({
+        "dezena":range(1,61),
+        "ocorrências geral":g["cont"].astype(int),
+        "frequência geral (%)":freq_g,
+        "ocorrências Virada":s["virada"].astype(int),
+        "frequência Virada (%)":freq_v,
+        "hipótese marginal (%)":100*marginais(w),
+        "referência justa (%)":10.0,
+    })
+    return f.sort_values(["hipótese marginal (%)","dezena"],ascending=[False,True]).reset_index(drop=True)
+
+def backtest_hibrido(dados):
+    """Somente Viradas são pontuadas; previsão antes de atualizar cada concurso.
+    Usa o ANO DA EDIÇÃO (2025 foi sorteada em 01/01/2026).
+    A seleção do candidato usa SOMENTE 2015–2020; teste final: 2021–2025.
+    """
+    s = iniciar_hibrido()
+    linhas = []
+    for r in dados.itertuples(index=False):
+        j = tuple(getattr(r,c) for c in COLS)
+        if r.virada:
+            edicao = EDICAO_VIRADA[r.concurso]
+            particao = "Treino inicial" if edicao <= 2014 else ("Validação" if edicao <= 2020 else "Teste final")
+            if particao != "Treino inicial":
+                for modelo in HIBRIDOS:
+                    w = pesos_hibridos(s, modelo)
+                    lp = logp(j,w)
+                    ganho = 0.0 if modelo == "Uniforme" else lp + math.log(TOTAL)
+                    linhas.append({"edição":edicao,"concurso":r.concurso,"partição":particao,
+                                    "modelo":modelo,"geral anterior":s["geral"]["n"],
+                                    "Viradas anteriores":s["n_virada"],
+                                    "log_loss":math.log(TOTAL)-ganho,"ganho_log":ganho})
+        atualizar_hibrido(s,j,r.virada)
+    metricas = pd.DataFrame(linhas)
+    if metricas.empty:
+        raise ValueError("Ainda não há edições suficientes para validar o modelo híbrido.")
+    v = metricas[metricas["partição"]=="Validação"]
+    t = metricas[metricas["partição"]=="Teste final"]
+    if v["edição"].nunique() != 6 or t.empty:
+        raise ValueError("A avaliação exige as seis Viradas de 2015–2020 e ao menos uma edição de teste a partir de 2021.")
+    def resumir(f):
+        return f.groupby("modelo").agg(edições=("edição","size"),ganho_medio=("ganho_log","mean"),
+                                       loss_media=("log_loss","mean")).reset_index()
+    val = resumir(v).sort_values(["loss_media","modelo"]).reset_index(drop=True)
+    teste = resumir(t).sort_values(["loss_media","modelo"]).reset_index(drop=True)
+    escolhido = val.iloc[0]["modelo"]
+    # A alternativa não uniforme é definida uma única vez, na validação.
+    alternativa = val[val.modelo != "Uniforme"].iloc[0]["modelo"]
+    g = t[t.modelo == alternativa].sort_values("edição").ganho_log.to_numpy()
+    # Razão de verossimilhanças sequencial (e-valor). Sob sorteios justos,
+    # a esperança condicional de cada razão é 1, mesmo com pesos atualizados
+    # usando somente o passado. Limiar pré-fixado 20: evidência a 5%.
+    evalor = float(np.exp(g.sum()))
+    return {"val":val,"teste":teste,"escolhido":escolhido,"alternativa":alternativa,
+            "ganho":float(g.mean()),"e_valor":evalor,"n_val":len(v)//len(HIBRIDOS),
+            "n_teste":len(g),"evidencia":evalor>=20,"metricas":metricas}
+
+def selecoes_hibridas(s, modelo, q, semente=2026, tamanho=6):
+    w = pesos_hibridos(s,modelo)
+    return gerar_uniforme(q,semente,tamanho) if modelo=="Uniforme" else gerar_top(w,q,tamanho)
+
+def tabela_hibrida(s, modelo, jogos):
+    w = pesos_hibridos(s,modelo)
+    linhas = []
+    for i,j in enumerate(jogos,1):
+        j = validar_selecao(j)
+        hipotese = prob_selecao(j,w)
+        justa = prob_acertos(6,len(j))
+        linhas.append({"ordem":i,"seleção":" ".join(f"{n:02}" for n in j),
+                       "dezenas":len(j),"subcombinações":math.comb(len(j),6),
+                       "hipótese de sena (%)":100*hipotese,
+                       "sorteio justo (%)":100*justa,
+                       "razão hipótese/justa":hipotese/justa})
+    return pd.DataFrame(linhas)
