@@ -1,6 +1,7 @@
 import unittest
 from pathlib import Path
 import math
+from itertools import combinations
 import numpy as np
 import pandas as pd
 import modelo as m
@@ -46,6 +47,49 @@ class TestModelo(unittest.TestCase):
         s=m.simular([5,10,17,33,36,58],1000)
         self.assertEqual(int(s.simulados.sum()),1000)
         self.assertAlmostEqual(float(s["teórica (%)"].sum()),100.)
+    def test_probabilidades_ampliadas(self):
+        for k in range(6,21):
+            self.assertAlmostEqual(sum(m.prob_acertos(r,k) for r in range(7)),1.)
+            self.assertAlmostEqual(m.prob_acertos(6,k),math.comb(k,6)/m.TOTAL)
+            self.assertAlmostEqual(m.prob_selecao(range(1,k+1),np.ones(60)),m.prob_acertos(6,k))
+        self.assertAlmostEqual(m.prob_acertos(6,7),1/7151980)
+        for k in (5,21):
+            with self.assertRaises(ValueError):m.prob_acertos(6,k)
+        with self.assertRaises(ValueError):m.validar_selecao([1,2,3,4,5,6,6])
+        w=m.pesos(self.estado,"Recentes (50)")
+        j=tuple(range(1,9))
+        self.assertAlmostEqual(m.prob_selecao(j,w),sum(m.prob(c,w) for c in combinations(j,6)))
+    def test_geradores_ampliados(self):
+        w=m.pesos(self.estado,"Recentes (50)")
+        for k in (7,12,20):
+            u=m.gerar_uniforme(100,42,k)
+            self.assertEqual(len(set(u)),100)
+            self.assertTrue(all(len(j)==k for j in u))
+            t=m.gerar_top(w,100,k)
+            self.assertEqual(len(set(t)),100)
+            p=[m.prob_selecao(j,w) for j in t]
+            self.assertTrue(all(a>=b-1e-16 for a,b in zip(p,p[1:])))
+            self.assertEqual(set(t[0]),set(np.argsort(w)[-k:]+1))
+    def test_cobertura_exata_sem_duplicar(self):
+        a=(1,2,3,4,5,6,7)
+        b=(1,2,3,4,5,6,8)
+        c=(55,56,57,58,59,60)
+        self.assertEqual(m.cobertura_selecoes([a,b])["unicas"],13)
+        self.assertEqual(m.cobertura_selecoes([a,b])["repetidas"],1)
+        self.assertEqual(m.cobertura_selecoes([a,a])["unicas"],7)
+        self.assertEqual(m.cobertura_selecoes([a,c])["unicas"],8)
+        self.assertEqual(m.cobertura_selecoes([tuple(range(1,21))])["unicas"],38760)
+        js=m.gerar_uniforme(10,43,12)
+        canon={c for j in js for c in combinations(j,6)}
+        self.assertEqual(m.cobertura_selecoes(js)["unicas"],len(canon))
+    def test_simulacao_comparativa(self):
+        j=tuple(range(1,21))
+        d=m.simular_comparativo({"a":j,"b":j,"c":tuple(range(21,41))},1000,42)
+        pd.testing.assert_frame_equal(d["a"],d["b"])
+        for df in d.values():
+            self.assertEqual(int(df.simulados.sum()),1000)
+            self.assertAlmostEqual(float(df["teórica (%)"].sum()),100.)
+            self.assertAlmostEqual(float(df.loc[df.acertos==6,"teórica (%)"].iloc[0]),100*m.prob_acertos(6,20))
     def test_backtest(self):
         r=m.backtest(self.dados)
         self.assertEqual(r["escolhido"],"Uniforme")
