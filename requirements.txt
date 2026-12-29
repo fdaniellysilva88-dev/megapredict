@@ -1,0 +1,4 @@
+# Versões verificadas com Python 3.12 e Streamlit AppTest
+streamlit==1.69.0
+numpy==2.6.0
+pandas==3.1.2
