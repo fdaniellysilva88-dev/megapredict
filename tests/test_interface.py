@@ -11,10 +11,26 @@ class TestInterface(unittest.TestCase):
         self.assertEqual(at.metric[0].value,"3.099")
         at.checkbox[0].check().run()
         self.assertFalse(at.exception, str(at.exception))
-        for pagina in ["Validação temporal","Gerador de combinações","Calculadora","Simulação Monte Carlo","Dados e metodologia"]:
+        for pagina in ["Validação temporal","Análise Preditiva — Mega da Virada","Gerador de combinações","Calculadora","Simulação Monte Carlo","Dados e metodologia"]:
             at.sidebar.radio[0].set_value(pagina).run()
             self.assertFalse(at.exception, f"{pagina}: {at.exception}")
             self.assertEqual(at.title[0].value,pagina)
+            if pagina=="Análise Preditiva — Mega da Virada":
+                self.assertEqual(at.metric[4].value,"Recência geral 75/25")
+                self.assertTrue(any("Não foi demonstrada" in i.value for i in at.info))
+                self.assertEqual(at.selectbox[0].value,"Recência geral 75/25")
+                at.slider[0].set_value(7).run()
+                self.assertFalse(at.exception,str(at.exception))
+                tabela=next(x.value for x in at.dataframe if "subcombinações" in x.value.columns)
+                self.assertTrue((tabela["subcombinações"]==7).all())
+                at.selectbox[0].set_value("Uniforme").run()
+                self.assertFalse(at.exception,str(at.exception))
+                tabela=next(x.value for x in at.dataframe if "subcombinações" in x.value.columns)
+                self.assertTrue((tabela["razão hipótese/justa"]==1).all())
+                at.slider[0].set_value(20).run()
+                self.assertFalse(at.exception,str(at.exception))
+                tabela=next(x.value for x in at.dataframe if "subcombinações" in x.value.columns)
+                self.assertTrue((tabela["subcombinações"]==38760).all())
             if pagina=="Gerador de combinações":
                 at.selectbox[0].set_value("Recentes (50)").run()
                 self.assertFalse(at.exception, str(at.exception))

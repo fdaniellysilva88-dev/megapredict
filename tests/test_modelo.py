@@ -90,6 +90,60 @@ class TestModelo(unittest.TestCase):
             self.assertEqual(int(df.simulados.sum()),1000)
             self.assertAlmostEqual(float(df["teórica (%)"].sum()),100.)
             self.assertAlmostEqual(float(df.loc[df.acertos==6,"teórica (%)"].iloc[0]),100*m.prob_acertos(6,20))
+    def test_hibrido_pesos_e_marginais(self):
+        vazio=m.iniciar_hibrido()
+        for modelo in m.HIBRIDOS:
+            np.testing.assert_allclose(m.pesos_hibridos(vazio,modelo),np.ones(60))
+        h=m.estado_hibrido(self.dados)
+        self.assertEqual(h["n_virada"],17)
+        self.assertEqual(int(h["virada"].sum()),102)
+        self.assertEqual(h["geral"]["n"],3099)
+        for modelo in m.HIBRIDOS:
+            w=m.pesos_hibridos(h,modelo)
+            self.assertTrue(np.all(w>0))
+            marg=m.marginais(w)
+            self.assertAlmostEqual(float(marg.sum()),6.)
+            self.assertTrue(np.all((marg>=0)&(marg<=1)))
+            r=m.ranking_hibrido(h,modelo)
+            self.assertEqual(len(r),60)
+            self.assertAlmostEqual(float(r["hipótese marginal (%)"].sum()),600.)
+        np.testing.assert_allclose(m.marginais(np.ones(60)),0.1)
+    def test_hibrido_backtest_temporal(self):
+        r=m.backtest_hibrido(self.dados)
+        self.assertEqual((r["n_val"],r["n_teste"]),(6,5))
+        self.assertEqual(r["escolhido"],"Recência geral 75/25")
+        self.assertEqual(r["alternativa"],"Recência geral 75/25")
+        self.assertAlmostEqual(r["ganho"],-0.26397783620164506,places=8)
+        self.assertAlmostEqual(r["e_valor"],math.exp(r["ganho"]*5))
+        self.assertFalse(r["evidencia"])
+        self.assertEqual(r["teste"].iloc[0].modelo,"Uniforme")
+        met=r["metricas"]
+        self.assertTrue((met["geral anterior"]==met.concurso-1).all())
+        self.assertTrue((met["Viradas anteriores"]==met["edição"]-2009).all())
+        self.assertEqual(met["edição"].max(),2025)
+        self.assertEqual(set(met[met["partição"]=="Validação"]["edição"]),set(range(2015,2021)))
+        mod=self.dados.copy()
+        mod.loc[mod.concurso==2955,m.COLS]=[1,2,3,4,5,6]
+        r2=m.backtest_hibrido(mod)
+        self.assertEqual(r["alternativa"],r2["alternativa"])
+        pd.testing.assert_frame_equal(r["val"],r2["val"])
+        pd.testing.assert_frame_equal(met[met["edição"]<2025],r2["metricas"][r2["metricas"]["edição"]<2025])
+    def test_hibrido_selecoes(self):
+        h=m.estado_hibrido(self.dados)
+        for modelo in m.HIBRIDOS:
+            w=m.pesos_hibridos(h,modelo)
+            for k in (6,7,20):
+                js=m.selecoes_hibridas(h,modelo,5,2026,k)
+                self.assertEqual(len(set(js)),5)
+                self.assertTrue(all(len(j)==k for j in js))
+                df=m.tabela_hibrida(h,modelo,js)
+                np.testing.assert_allclose(df["sorteio justo (%)"],100*m.prob_acertos(6,k))
+                self.assertTrue((df["subcombinações"]==math.comb(k,6)).all())
+                if modelo=="Uniforme":
+                    np.testing.assert_allclose(df["razão hipótese/justa"],1.)
+                else:
+                    np.testing.assert_allclose(np.sort(w[np.array(js[0])-1]),np.sort(w)[-k:])
+                    self.assertTrue(all(a>=b-1e-12 for a,b in zip(df["hipótese de sena (%)"],df["hipótese de sena (%)"][1:])))
     def test_backtest(self):
         r=m.backtest(self.dados)
         self.assertEqual(r["escolhido"],"Uniforme")
