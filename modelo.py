@@ -1,7 +1,8 @@
-"""Funções de dados e probabilidades do MegaPredict 3.0.
+"""Funções de dados e probabilidades do MegaPredict 4.0.
 Não dependem da interface Streamlit; podem ser importadas em um notebook.
 """
 from collections import Counter
+from itertools import combinations
 from random import Random
 import hashlib
 import heapq
@@ -157,53 +158,118 @@ def backtest(dados):
     especiais=metricas[(metricas.particao=="Teste final")&metricas.virada&metricas.modelo.isin(["Uniforme",alternativa])]
     return dict(val=val,teste=teste,escolhido=escolhido,alternativa=alternativa,ic=ic,ganho=float(g.mean()),especiais=especiais)
 
-def gerar_top(w,q):
+def validar_selecao(jogo):
+    """Valida um conjunto fictício com 6–20 dezenas (o sorteio continua tendo seis)."""
+    j = tuple(jogo)
+    if (not 6 <= len(j) <= 20 or len(set(j)) != len(j) or
+        any(isinstance(n, (bool, np.bool_)) or not isinstance(n, (int, np.integer)) or not 1 <= n <= 60 for n in j)):
+        raise ValueError("Informe de 6 a 20 inteiros distintos entre 1 e 60.")
+    return tuple(sorted(map(int, j)))
+
+def validar_tamanho(k):
+    if isinstance(k, bool) or not isinstance(k, (int, np.integer)) or not 6 <= k <= 20:
+        raise ValueError("O tamanho deve ser de 6 a 20 dezenas.")
+    return int(k)
+
+def prob_acertos(acertos, tamanho=6):
+    """Probabilidade de exatamente r interseções entre seleção de k e sorteio de 6."""
+    k=validar_tamanho(tamanho)
+    if isinstance(acertos,bool) or not isinstance(acertos,(int,np.integer)) or not 0<=acertos<=6:
+        raise ValueError("O número de acertos deve ser de 0 a 6.")
+    return math.comb(k,acertos)*math.comb(60-k,6-acertos)/TOTAL
+
+def prob_selecao(j,w):
+    """P(sorteio de seis contido na seleção), somando todas as subcombinações."""
+    j=validar_selecao(j)
+    return normalizador(w[np.array(j)-1],6)/normalizador(w,6)
+
+def gerar_top(w,q,tamanho=6):
     if not isinstance(q,int) or not 1<=q<=100:
         raise ValueError("Quantidade deve ser de 1 a 100.")
+    k=validar_tamanho(tamanho)
     ordem=sorted(range(60),key=lambda i:(-w[i],i))
-    lw=np.log(w[ordem]);ini=tuple(range(6))
-    heap=[(-sum(lw[i] for i in ini),ini)];vistos={ini};saida=[]
+    ordenados=w[ordem]
+    # O numerador e_6 é monotônico em cada peso positivo, inclusive quando k>6.
+    def score(pos):
+        return -normalizador(ordenados[list(pos)],6)
+    ini=tuple(range(k))
+    heap=[(score(ini),ini)];vistos={ini};saida=[]
     while heap and len(saida)<q:
         _,pos=heapq.heappop(heap);saida.append(tuple(sorted(ordem[i]+1 for i in pos)))
-        for i in range(6):
+        for i in range(k):
             a=list(pos);a[i]+=1
-            if a[i]>=60 or (i<5 and a[i]>=a[i+1]):continue
+            if a[i]>=60 or (i<k-1 and a[i]>=a[i+1]):continue
             t=tuple(a)
             if t not in vistos:
-                vistos.add(t);heapq.heappush(heap,(-sum(lw[j] for j in t),t))
+                vistos.add(t);heapq.heappush(heap,(score(t),t))
     return saida
 
-def gerar_uniforme(q,semente=2026):
+def gerar_uniforme(q,semente=2026,tamanho=6):
     if not isinstance(q,int) or not 1<=q<=100:
         raise ValueError("Quantidade deve ser de 1 a 100.")
-    rng=Random(semente);jogos=[]
+    k=validar_tamanho(tamanho)
+    rng=Random(semente);jogos=[];vistos=set()
     while len(jogos)<q:
-        j=tuple(sorted(rng.sample(range(1,61),6)))
-        if j not in jogos:
-            jogos.append(j)
+        j=tuple(sorted(rng.sample(range(1,61),k)))
+        if j not in vistos:
+            jogos.append(j);vistos.add(j)
     return jogos
 
-def tabela_jogos(s,m,q,semente=2026):
-    w=pesos(s,m)
-    jogos=gerar_uniforme(q,semente) if m=="Uniforme" else gerar_top(w,q)
-    return pd.DataFrame([dict(combinação=" ".join(f"{n:02}" for n in j),
-                              **{"hipótese (%)":100*prob(j,w),"sorteio justo (%)":100*P0})
-                         for j in jogos])
+def gerar_selecoes(s,modelo,q,semente=2026,tamanho=6):
+    return gerar_uniforme(q,semente,tamanho) if modelo=="Uniforme" else gerar_top(pesos(s,modelo),q,tamanho)
+
+def tabela_selecoes(s,modelo,jogos):
+    w=pesos(s,modelo)
+    linhas=[]
+    for j in jogos:
+        j=validar_selecao(j)
+        linhas.append({"combinação":" ".join(f"{n:02}" for n in j),
+                       "dezenas":len(j),"subcombinações":math.comb(len(j),6),
+                       "hipótese (%)":100*prob_selecao(j,w),
+                       "sorteio justo (%)":100*prob_acertos(6,len(j)),
+                       "quina (5 exatos, %)":100*prob_acertos(5,len(j)),
+                       "quadra (4 exatos, %)":100*prob_acertos(4,len(j))})
+    return pd.DataFrame(linhas)
+
+def tabela_jogos(s,m,q,semente=2026,tamanho=6):
+    return tabela_selecoes(s,m,gerar_selecoes(s,m,q,semente,tamanho))
 
 def avaliar_jogo(s,j):
-    j=validar_jogo(j)
-    return pd.DataFrame([{"modelo":m,"hipótese (%)":100*prob(j,pesos(s,m)),
-                          "sorteio justo (%)":100*P0} for m in CONFIGS])
+    j=validar_selecao(j)
+    return pd.DataFrame([{"modelo":m,"hipótese (%)":100*prob_selecao(j,pesos(s,m)),
+                          "sorteio justo (%)":100*prob_acertos(6,len(j))} for m in CONFIGS])
+
+def cobertura_selecoes(jogos):
+    """Conta resultados de seis distintos cobertos pela união, sem dupla contagem.
+    Cada resultado vira uma máscara de até 60 bits; no máximo 100 × C(20,6).
+    """
+    js=[validar_selecao(j) for j in jogos]
+    if not 1<=len(js)<=100:
+        raise ValueError("Use de 1 a 100 seleções.")
+    partes=[]
+    for j in set(js):
+        bits=[1<<(n-1) for n in j]
+        partes.append(np.fromiter((sum(c) for c in combinations(bits,6)),
+                                  dtype=np.uint64,count=math.comb(len(j),6)))
+    total=sum(math.comb(len(j),6) for j in js)
+    unicas=int(np.unique(np.concatenate(partes)).size)
+    return {"nominal":total,"unicas":unicas,"repetidas":total-unicas,"probabilidade":unicas/TOTAL}
 
 def simular(jogo,n,semente=42):
-    jogo=set(validar_jogo(jogo))
+    return simular_comparativo({"Referência":jogo},n,semente)["Referência"]
+
+def simular_comparativo(jogos,n,semente=42):
+    """Aplica os mesmos sorteios justos a todas as seleções de referência."""
+    selecoes={nome:set(validar_selecao(j)) for nome,j in jogos.items()}
     if not isinstance(n,int) or not 1<=n<=500_000:
         raise ValueError("Use 1 a 500.000 simulações.")
     rng=Random(semente)
-    c=Counter(len(jogo.intersection(rng.sample(range(1,61),6))) for _ in range(n))
-    return pd.DataFrame([{"acertos":k,"simulados":c[k],"empírica (%)":100*c[k]/n,
-                          "teórica (%)":100*math.comb(6,k)*math.comb(54,6-k)/TOTAL}
-                         for k in range(7)])
-
-def prob_acertos(k):
-    return math.comb(6,k)*math.comb(54,6-k)/TOTAL
+    contagens={nome:Counter() for nome in selecoes}
+    for _ in range(n):
+        sorteio=rng.sample(range(1,61),6)
+        for nome,j in selecoes.items():
+            contagens[nome][len(j.intersection(sorteio))]+=1
+    return {nome:pd.DataFrame([{"acertos":r,"simulados":contagens[nome][r],
+                "empírica (%)":100*contagens[nome][r]/n,
+                "teórica (%)":100*prob_acertos(r,len(j))} for r in range(7)])
+            for nome,j in selecoes.items()}

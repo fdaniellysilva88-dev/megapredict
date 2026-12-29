@@ -1,8 +1,8 @@
-# MegaPredict 3.0
+# MegaPredict 4.0
 
 **Ciência de dados aplicada à Mega-Sena — estudo educacional, não previsão de ganhos.**
 
-Um laboratório em Python e Streamlit para investigar se hipóteses de frequência, recência e atraso conseguem superar a referência matemática uniforme em testes temporais. A aplicação analisa o histórico, compara nove modelos probabilísticos e gera combinações fictícias.
+Um laboratório em Python e Streamlit para investigar se hipóteses de frequência, recência e atraso conseguem superar a referência matemática uniforme em testes temporais. A aplicação analisa o histórico, compara nove modelos probabilísticos e gera seleções fictícias de 6 a 20 dezenas.
 
 ## Como executar no computador
 
@@ -28,9 +28,9 @@ A aplicação abre no navegador, normalmente em http://localhost:8501. Para sair
 |---|---|
 | Visão geral | 60 dezenas, filtros de ano e Virada, frequência observada e teórica |
 | Validação temporal | Escolha na validação, resultados fora da amostra, Log Loss, ganho relativo e bootstrap |
-| Gerador | 1 a 100 combinações fictícias, escolha de modelo, semente e exportação |
-| Calculadora | Seis dezenas personalizadas, sena/quina/quadra, hipóteses e probabilidade matemática |
-| Simulação | 1.000 a 500.000 sorteios uniformes, comparação empírica e exata |
+| Gerador | 1 a 100 seleções fictícias de 6 a 20, escolha de modelo, cobertura distinta e exportação |
+| Calculadora | 6 a 20 dezenas personalizadas, sena/quina/quadra exatas, hipóteses e tabela comparativa |
+| Simulação | 1.000 a 500.000 sorteios uniformes; comparação personalizada, histórica e aleatória no mesmo conjunto de sorteios |
 | Dados e metodologia | Fonte, hash, amostras, importação de CSV e explicação do modelo |
 
 O histórico original está incluído na pasta data. Para importar uma atualização, utilize um CSV UTF-8 com as colunas separadas por ponto e vírgula:
@@ -57,7 +57,7 @@ Treino inicial: 1996–2014. Validação: 2015–2020. Teste final: 2021 até o 
 
 De nove candidatos, o uniforme foi o melhor na validação. O melhor candidato alternativo nessa partição (Recentes 50) apresentou ganho log médio de -0,009659 no teste final, com intervalo bootstrap de 95% aproximado [-0,021340; +0,001917]. O intervalo inclui zero; não demonstramos vantagem preditiva. Somente cinco Viradas estão contidas no teste final.
 
-A probabilidade hipotética decorre de uma distribuição normalizada sobre conjuntos de seis dezenas. A chance matemática de cada combinação em um sorteio justo é 1 em 50.063.860. Nenhuma estratégia de seleção altera essa chance real. As regras de recência, frequência e atraso são experimentais.
+A probabilidade hipotética decorre de uma distribuição normalizada sobre conjuntos de seis dezenas. A chance matemática de cada combinação em um sorteio justo é 1 em 50.063.860. Nenhuma estratégia de seleção altera a chance real de uma combinação de seis. Uma seleção de k dezenas cobre C(k,6) resultados diferentes. Para exatamente r acertos, a distribuição hipergeométrica é C(k,r) × C(60−k,6−r) / C(60,6). Para várias seleções, o gerador conta a união dos resultados cobertos com máscaras de 60 bits; a chance conjunta é a cobertura distinta dividida por C(60,6), evitando duplicações. Sob o modelo experimental, a chance de uma seleção conter o sorteio é a soma normalizada dos produtos dos pesos de todos os seus subconjuntos de seis. A quina e a quadra exibidas correspondem a exatamente cinco e quatro acertos na seleção, não a premiações individuais. As regras de recência, frequência e atraso são experimentais.
 
 ## Testes
 
@@ -65,13 +65,15 @@ Com o ambiente ativado, execute na raiz do projeto:
 
     python -m unittest discover -s tests -v
 
-Foram executados nove testes, incluindo navegação nas seis telas, mudança de modelo, geração de combinações, validação de entrada, simulação e reprodução do backtest. Todos passaram no ambiente de teste.
+Os testes incluem navegação nas seis telas, seleções de 6 a 20 dezenas, cálculo hipergeométrico, cobertura sem duplicação, normalização das hipóteses, simulação comparativa e reprodução do backtest.
 
 ## Portfólio e publicação
 
-Este pacote ainda não está publicado. Para disponibilizar publicamente, crie um repositório GitHub, envie o conteúdo desta pasta e configure um serviço que execute Python/Streamlit, por exemplo o Streamlit Community Cloud (arquivo de entrada: app.py). GitHub Pages sozinho não executa o servidor Python.
+Aplicativo: https://megapredict.streamlit.app/
 
-Antes da publicação, mantenha a atribuição do dataset, os avisos de limitações e escolha uma licença para o código.
+Repositório: https://github.com/fdaniellysilva88-dev/megapredict
+
+O aplicativo está hospedado no Streamlit Community Cloud (Python 3.12, arquivo de entrada app.py). Projeto educacional; nenhuma aposta é executada. A base continua com o corte original de 15/12/2026.
 
 ## Fontes e dados
 

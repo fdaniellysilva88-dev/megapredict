@@ -1,5 +1,6 @@
-"""Dashboard MegaPredict 3.0. Execute: streamlit run app.py"""
+"""Dashboard MegaPredict 4.0. Execute: streamlit run app.py"""
 from pathlib import Path
+from math import comb
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -23,8 +24,12 @@ def ajustar(dados):
     return m.estado_final(dados)
 
 @st.cache_data(show_spinner="Simulando sorteios uniformes...")
-def rodar_simulacao(jogo,n,semente):
-    return m.simular(jogo,n,semente)
+def rodar_simulacao(jogos,n,semente):
+    return m.simular_comparativo(dict(jogos),n,semente)
+
+@st.cache_data(show_spinner="Contando subcombinações distintas...")
+def cobertura(jogos):
+    return m.cobertura_selecoes(jogos)
 
 def pct(p,n=9):
     return f"{100*p:.{n}f}%".replace(".",",")
@@ -45,7 +50,7 @@ def aviso():
     st.info("Projeto educacional. Em sorteios justos, todas as combinações de seis dezenas têm a mesma probabilidade. Os pesos dos modelos são hipóteses, não chances reais comprovadas.")
 
 st.sidebar.title("MegaPredict")
-st.sidebar.caption("LABORATÓRIO DE CIÊNCIA DE DADOS · 3.0")
+st.sidebar.caption("LABORATÓRIO DE CIÊNCIA DE DADOS · 4.0")
 pagina=st.sidebar.radio("Navegação",["Visão geral","Validação temporal","Gerador de combinações","Calculadora","Simulação Monte Carlo","Dados e metodologia"],label_visibility="collapsed")
 st.sidebar.divider()
 arquivo=st.sidebar.file_uploader("Atualizar histórico (CSV)",type=["csv"],help="Use o histórico completo: concurso;data;dezenas. O CSV é usado para análise; nenhuma aposta é registrada.")
@@ -59,9 +64,9 @@ except ValueError as e:
 
 original=m.identidade(raw)==m.HASH_ORIGINAL
 st.sidebar.caption(("Snapshot conferido" if original else "CSV importado, fonte não verificada")+" · "+dados.data.max().strftime("%d/%m/%Y"))
-st.sidebar.caption("6 de 60 · 50.063.860 combinações")
+st.sidebar.caption("Seleções de 6 a 20 · sorteio de 6 dezenas")
 st.title(pagina)
-st.caption(f"MegaPredict 3.0 • Dados até {dados.data.max():%d/%m/%Y}")
+st.caption(f"MegaPredict 4.0 • Dados até {dados.data.max():%d/%m/%Y}")
 
 if pagina=="Visão geral":
     a,b,c,d=st.columns(4)
@@ -132,7 +137,7 @@ elif pagina=="Validação temporal":
     aviso()
 
 elif pagina=="Gerador de combinações":
-    st.markdown("Gere combinações distintas como exercício computacional. O modelo uniforme é a referência matemática; os demais representam hipóteses experimentais.")
+    st.markdown("Gere seleções fictícias de 6 a 20 dezenas. Cada seleção cobre todos os subconjuntos de seis dezenas nela contidos.")
     try:
         res=avaliar_modelos(dados)
         st.caption(f"Escolhido na validação: {res['escolhido']} · alternativa: {res['alternativa']}")
@@ -141,49 +146,90 @@ elif pagina=="Gerador de combinações":
         default=0
         st.caption("Sem histórico suficiente para escolher um modelo por validação.")
     s=ajustar(dados)
-    l,r,k=st.columns(3)
+    l,r=st.columns(2)
     modelo=l.selectbox("Modelo",list(m.CONFIGS),index=default)
-    q=int(r.number_input("Combinações distintas",min_value=1,max_value=100,value=5,step=1))
-    seed=int(k.number_input("Semente (modelo uniforme)",min_value=0,max_value=2**31-1,value=2026,step=1,disabled=modelo!="Uniforme"))
-    resultado=m.tabela_jogos(s,modelo,q,seed)
-    st.dataframe(porcentagens(resultado,["hipótese (%)","sorteio justo (%)"]),hide_index=True)
-    st.metric("Probabilidade matemática de coincidir com uma das combinações",pct(q*m.P0))
-    st.caption("A probabilidade hipotética corresponde à distribuição de pesos do modelo. Os jogos de maior peso podem compartilhar dezenas; empates são arbitrários.")
+    k=int(r.slider("Dezenas por seleção",6,20,6))
+    l,r=st.columns(2)
+    q=int(l.number_input("Seleções distintas",min_value=1,max_value=100,value=5,step=1))
+    seed=int(r.number_input("Semente (modelo uniforme)",min_value=0,max_value=2**31-1,value=2026,step=1,disabled=modelo!="Uniforme"))
+    jogos=m.gerar_selecoes(s,modelo,q,seed,k)
+    resultado=m.tabela_selecoes(s,modelo,jogos)
+    colunas=["hipótese (%)","sorteio justo (%)","quina (5 exatos, %)","quadra (4 exatos, %)"]
+    st.dataframe(porcentagens(resultado,colunas),hide_index=True)
+    cov=cobertura(tuple(jogos))
+    a,b,c=st.columns(3)
+    a.metric("Subcombinações (total bruto)",inteiro(cov["nominal"]))
+    b.metric("Resultados distintos cobertos",inteiro(cov["unicas"]))
+    c.metric("Sobreposição (repetições)",inteiro(cov["repetidas"]))
+    a,b=st.columns(2)
+    a.metric("Chance matemática de ao menos uma sena",pct(cov["probabilidade"]))
+    b.metric("Equivalente aproximado",f"1 em {inteiro(round(m.TOTAL/cov['unicas']))}")
+    st.caption("Seleções diferentes podem cobrir o mesmo resultado. A probabilidade conjunta usa a união das subcombinações, sem contá-las duas vezes. Quina e quadra na tabela significam exatamente 5 e 4 dezenas sorteadas na seleção, não quantidade de prêmios.")
+    st.caption("A hipótese de sena para cada seleção é a soma das probabilidades das suas subcombinações de seis no modelo escolhido. Não é vantagem real demonstrada.")
     st.download_button("Exportar combinações",resultado.to_csv(index=False).encode("utf-8-sig"),"combinacoes_experimentais.csv","text/csv")
     aviso()
 
 elif pagina=="Calculadora":
-    st.markdown("Escolha seis dezenas diferentes e compare a probabilidade matemática com as hipóteses do modelo.")
-    j=st.multiselect("Dezenas",list(range(1,61)),default=[5,10,17,33,36,58],max_selections=6)
-    if len(j)!=6:
-        st.warning("Selecione exatamente seis dezenas.")
+    st.markdown("Escolha de 6 a 20 dezenas diferentes e compare as probabilidades exatas de acertos com as hipóteses dos modelos.")
+    tamanho=int(st.slider("Dezenas na seleção",6,20,6,key="calc_tamanho"))
+    padrao=[5,10,17,33,36,58]
+    padrao += [i for i in range(1,61) if i not in padrao][:tamanho-6]
+    j=st.multiselect("Dezenas",list(range(1,61)),default=sorted(padrao),max_selections=tamanho,key=f"calc_j_{tamanho}")
+    if len(j)!=tamanho:
+        st.warning(f"Selecione exatamente {tamanho} dezenas.")
     else:
         mostrar_jogo(j)
         a,b,c=st.columns(3)
-        a.metric("Sena (6 acertos)",pct(m.P0));b.metric("Quina (5 exatos)",pct(m.prob_acertos(5),6));c.metric("Quadra (4 exatos)",pct(m.prob_acertos(4),6))
-        st.caption(f"Sena: 1 em {inteiro(m.TOTAL)}. Quina e quadra são probabilidades de exatamente 5 e 4 acertos.")
+        a.metric("Sena (6 acertos)",pct(m.prob_acertos(6,tamanho)))
+        b.metric("Quina (5 exatos)",pct(m.prob_acertos(5,tamanho),6))
+        c.metric("Quadra (4 exatos)",pct(m.prob_acertos(4,tamanho),6))
+        st.caption(f"{inteiro(comb(tamanho,6))} subcombinações de seis • Sena: aproximadamente 1 em {inteiro(round(m.TOTAL/comb(tamanho,6)))}. Os acertos contam dezenas distintas da seleção, não prêmios individuais.")
+        st.markdown("**Probabilidade hipotética de conter as seis sorteadas**")
         st.dataframe(porcentagens(m.avaliar_jogo(ajustar(dados),j),["hipótese (%)","sorteio justo (%)"]),hide_index=True)
-    st.subheader("Probabilidade de pelo menos uma sena")
-    n=int(st.number_input("Quantidade de combinações diferentes",min_value=1,max_value=100,value=5))
-    st.metric("Chance matemática",pct(n*m.P0),help="Combinações diferentes são eventos mutuamente exclusivos num único concurso.")
-    st.caption(f"Aproximadamente 1 em {inteiro(round(m.TOTAL/n))}.")
+    st.subheader("Probabilidades por quantidade de dezenas")
+    ks=range(6,21)
+    comparacao=pd.DataFrame({
+        "Dezenas":list(ks),
+        "Combinações de 6":[comb(k,6) for k in ks],
+        "Sena (%)":[100*m.prob_acertos(6,k) for k in ks],
+        "Quina (5 exatos, %)":[100*m.prob_acertos(5,k) for k in ks],
+        "Quadra (4 exatos, %)":[100*m.prob_acertos(4,k) for k in ks],
+        "Sena: 1 em (aprox.)":[round(m.TOTAL/comb(k,6)) for k in ks]})
+    st.dataframe(porcentagens(comparacao,["Sena (%)","Quina (5 exatos, %)","Quadra (4 exatos, %)"]),hide_index=True)
+    st.caption("As chances são iguais para todas as seleções do mesmo tamanho num sorteio justo. Para várias seleções com possível sobreposição, use o Gerador, que calcula a cobertura distinta.")
     aviso()
 
 elif pagina=="Simulação Monte Carlo":
-    st.markdown("Simule sorteios justos com Python. Compare a frequência empírica de acertos com a distribuição hipergeométrica exata.")
-    j=st.multiselect("Combinação de referência",list(range(1,61)),default=[5,10,17,33,36,58],max_selections=6,key="sim_j")
+    st.markdown("Simule sorteios justos de seis dezenas. Compare uma seleção personalizada com duas seleções do mesmo tamanho, geradas por histórico e aleatoriamente.")
+    tamanho=int(st.slider("Dezenas na seleção",6,20,6,key="sim_tamanho"))
+    padrao=[5,10,17,33,36,58]
+    padrao += [i for i in range(1,61) if i not in padrao][:tamanho-6]
+    j=st.multiselect("Combinação de referência",list(range(1,61)),default=sorted(padrao),max_selections=tamanho,key=f"sim_j_{tamanho}")
     a,b=st.columns(2)
     n=int(a.selectbox("Número de simulações",[1000,10000,100000,500000],index=2))
     seed=int(b.number_input("Semente aleatória",min_value=0,max_value=2**31-1,value=42))
-    if len(j)!=6:
-        st.warning("Selecione seis dezenas.")
+    alternativa=st.selectbox("Modelo de histórico para comparação",[x for x in m.CONFIGS if x!="Uniforme"])
+    if len(j)!=tamanho:
+        st.warning(f"Selecione exatamente {tamanho} dezenas.")
     else:
-        df=rodar_simulacao(tuple(sorted(j)),n,seed)
-        st.bar_chart(df.set_index("acertos")[["empírica (%)","teórica (%)"]],color=["#167D78","#B58242"])
-        st.dataframe(porcentagens(df,["empírica (%)","teórica (%)"]),hide_index=True)
-        st.metric("Senas observadas na simulação",inteiro(int(df.loc[df.acertos==6,"simulados"].iloc[0])))
-        st.caption(f"Número esperado de senas nessas {inteiro(n)} simulações: {n*m.P0:.5f}. Observar zero é esperado; a combinatória é mais precisa para eventos raros.")
-        st.download_button("Exportar simulação",df.to_csv(index=False).encode("utf-8-sig"),"simulacao.csv","text/csv")
+        estado=ajustar(dados)
+        h=m.gerar_selecoes(estado,alternativa,1,seed,tamanho)[0]
+        u=m.gerar_uniforme(1,seed+1,tamanho)[0]
+        jogos={"Personalizada":tuple(sorted(j)),"Histórico (hipótese)":h,"Aleatória":u}
+        st.dataframe(pd.DataFrame([{"Método":nome,"Dezenas":" ".join(f"{x:02}" for x in jogo)} for nome,jogo in jogos.items()]),hide_index=True)
+        dfs=rodar_simulacao(tuple(jogos.items()),n,seed)
+        graf=pd.DataFrame({nome:df.set_index("acertos")["empírica (%)"] for nome,df in dfs.items()})
+        graf["Teórica (todos)"]=dfs["Personalizada"].set_index("acertos")["teórica (%)"]
+        st.bar_chart(graf)
+        st.dataframe(porcentagens(dfs["Personalizada"],["empírica (%)","teórica (%)"]),hide_index=True)
+        st.markdown("**Resultados no mesmo conjunto de sorteios**")
+        resumo=pd.DataFrame([{"Método":nome,"6 acertos":int(df.loc[df.acertos==6,"simulados"].iloc[0]),
+                                 "5 exatos":int(df.loc[df.acertos==5,"simulados"].iloc[0]),
+                                 "4 exatos":int(df.loc[df.acertos==4,"simulados"].iloc[0])} for nome,df in dfs.items()])
+        st.dataframe(resumo,hide_index=True)
+        st.caption(f"Senas esperadas por seleção em {inteiro(n)} simulações: {n*m.prob_acertos(6,tamanho):.5f}. Todos os métodos têm a mesma distribuição teórica; diferenças simuladas são flutuações aleatórias, não evidência de capacidade preditiva.")
+        export=pd.concat([df.assign(metodo=nome) for nome,df in dfs.items()],ignore_index=True)
+        st.download_button("Exportar simulação",export.to_csv(index=False).encode("utf-8-sig"),"simulacao.csv","text/csv")
     aviso()
 
 else:
@@ -197,6 +243,9 @@ else:
     st.dataframe(dados.tail(10),hide_index=True)
     st.subheader("Como os modelos são construídos")
     st.latex(r"P(S)=\frac{\prod_{i\in S} w_i}{\sum_{|T|=6}\prod_{j\in T} w_j}")
-    st.write("O modelo atribui pesos positivos às dezenas e normaliza as probabilidades de todos os conjuntos possíveis; com pesos iguais, equivale à referência uniforme. A validação escolhe parâmetros antes do teste final. Frequência, recência e atraso são hipóteses, não relações de causalidade.")
+    st.write("O modelo atribui pesos positivos às dezenas e normaliza as probabilidades de todos os conjuntos possíveis; com pesos iguais, equivale à referência uniforme. Para uma seleção de k dezenas, a hipótese de acertar todas as seis é a soma dos pesos normalizados de seus subconjuntos de seis. A validação escolhe parâmetros antes do teste final. Frequência, recência e atraso são hipóteses, não relações de causalidade.")
+    st.subheader("Combinatória: seleções de 6 a 20 dezenas")
+    st.latex(r"P(X=r)=\frac{\binom{k}{r}\binom{60-k}{6-r}}{\binom{60}{6}}")
+    st.write("O sorteio sempre contém seis dezenas; uma seleção de k dezenas cobre C(k,6) resultados. Para várias seleções, contamos os resultados distintos na união (sem multiplicar probabilidades quando há sobreposição).")
     st.markdown("**Limitações:** série via redistribuidor; somente 17 Viradas conhecidas até a edição 2025; candidatos simples; intervalo bootstrap aproximado. O upload valida estrutura, não autenticidade. Novas Viradas após 2025 não são marcadas automaticamente.")
     aviso()
